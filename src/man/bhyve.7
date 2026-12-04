@@ -13,7 +13,7 @@
 .\" Copyright 2026 OmniOS Community Edition (OmniOSce) Association.
 .\" Copyright 2026 EFit Partners
 .\"
-.Dd November 28, 2026
+.Dd December 3, 2026
 .Dt BHYVE 7
 .Os
 .Sh NAME
@@ -775,8 +775,35 @@ The topology must be consistent in that
 .Ar numcpus
 must equal the product of the other parameters.
 .Pp
+If only the number of CPUs is given, the guest is presented with
+single-threaded cores spread across the fewest sockets that they can be divided
+evenly between, with no more than
+.Sy 64
+cores in each.
+For example,
+.Sy 8
+is the same as
+.Sy cpus=8,sockets=1,cores=8,threads=1
+and
+.Sy 96
+is the same as
+.Sy cpus=96,sockets=2,cores=48,threads=1 .
+To present a different topology, specify it explicitly.
+No more than
+.Sy 64
+sockets are supported.
+.Pp
 The maximum supported number of virtual CPUs is
-.Sy 32 .
+.Sy 512 .
+A virtual machine with more than
+.Sy 255
+virtual CPUs requires
+.Ic x2apic
+and
+.Ic acpi
+to be enabled, and cannot use a CSM
+.Ic bootrom .
+The guest operating system must also support x2APIC mode.
 .It Xo
 .Ic virtfs Ns Op Ar N
 .Sm off
@@ -923,6 +950,25 @@ If you prefer, you can also use the real socat utility that's shipped in core:
         TCP-LISTEN:5905,bind=127.0.0.1,reuseaddr,fork \e
         UNIX-CONNECT:/zones/bhyve/root/tmp/vm.vnc
 .Ed
+.\" x2apic
+.It Xo Ic x2apic
+.Sm off
+.Ar on | off
+.Sm on
+.Xc
+.Pp
+Advertise x2APIC support to the guest.
+A guest that uses its local APICs in x2APIC mode accesses them through
+model-specific registers rather than memory-mapped I/O, which is cheaper to
+emulate.
+Whether x2APIC mode is actually used is up to the guest.
+This must be enabled for virtual machines with more than
+.Sy 255
+virtual CPUs, see
+.Ic vcpus
+above.
+Defaults to
+.Cm on .
 .It Xo Ic xhci
 .Sm off
 .Ar on | off

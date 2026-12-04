@@ -28,6 +28,7 @@ from bootlib import (
     diskpath,
     expandopts,
     collapseopts,
+    vcputopology,
 )
 import getopt
 import logging
@@ -54,6 +55,16 @@ DEFAULTVARS     = f'{FIRMWAREPATH}/BHYVE_VARS.fd'
 MiB             = 1024 * 1024
 BOOTROM_SIZE    = 16 * MiB
 FBUF_SIZE       = 16 * MiB
+# Guests with more vCPUs than this have APIC IDs which can only be used in
+# x2APIC mode, and which can only be described to the guest via ACPI.
+X2APIC_VCPUS    = 255
+# The SMBIOS tables, which have an entry for each socket, must fit within a
+# fixed size area. The exact limit depends on the other tables but this is a
+# reasonable maximum.
+MAX_SOCKETS     = 64
+# The maximum number of cores per socket when choosing a topology. Older CPUID
+# leaves cannot describe more.
+MAX_CORES       = 64
 
 # Default values
 opts = {
@@ -82,6 +93,7 @@ opts = {
     'vga':              'off',
     'virtio-mode':      'transitional',
     'vnc':              'off',
+    'x2apic':           'on',
     'xhci':             'on',
 }
 
@@ -504,6 +516,40 @@ if not memattr:
     if opts["fwcfg"] != "qemu":
         fatal("memattr=off requires fwcfg=qemu")
 
+# vCPUs and x2APIC. Refuse to boot with combinations which cannot work.
+x2apic = boolv(opts["x2apic"], "x2apic")
+ncpus = nsockets = None
+if topo := vcputopology(opts["vcpus"]):
+    ncpus, nsockets, ncores, nthreads = topo
+    # If only a number of vCPUs is given, bhyve would place each in its own
+    # socket. Instead, use the fewest sockets that the vCPUs can be divided
+    # evenly between with at most MAX_CORES single-threaded cores each.
+    if nsockets is None and ncpus > 0:
+        nsockets = next(
+            s
+            for s in range(1, ncpus + 1)
+            if ncpus % s == 0 and ncpus // s <= MAX_CORES
+        )
+        ncores = ncpus // nsockets
+        nthreads = 1
+        opts["vcpus"] = (
+            f"cpus={ncpus},sockets={nsockets},"
+            f"cores={ncores},threads={nthreads}"
+        )
+    debug(f"Final vcpus: {opts['vcpus']}")
+if nsockets is not None and nsockets > MAX_SOCKETS:
+    fatal(
+        f"{nsockets} sockets is too many (maximum {MAX_SOCKETS}) "
+        f"for vcpus={opts['vcpus']}"
+    )
+if ncpus is not None and ncpus > X2APIC_VCPUS:
+    if not x2apic:
+        fatal(f"{ncpus} vCPUs require x2apic=on")
+    if not boolv(opts["acpi"], "acpi"):
+        fatal(f"{ncpus} vCPUs require acpi=on")
+    if csm_bootrom:
+        fatal(f"{ncpus} vCPUs are not supported with a CSM bootrom")
+
 if opts["virtio-mode"] not in ("transitional", "modern", "legacy"):
     fatal(f'Invalid value {opts["virtio-mode"]} for virtio-mode')
 
@@ -582,6 +628,9 @@ if boolv(opts["cloud-init"], "cloud-init", ignore=True) is not False:
 if not boolv(opts["strictmsr"], "strictmsr"):
     info("Ignoring unknown MSRs")
     args.extend(["-o", "x86.strictmsr=false"])
+
+if x2apic:
+    args.extend(["-o", "x86.x2apic=true"])
 
 if uuid:
     args.extend(["-U", uuid])

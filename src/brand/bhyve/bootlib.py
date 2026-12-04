@@ -344,6 +344,31 @@ def expandopts(opt):
     }
 
 
+def vcputopology(spec):
+    """Parse a vcpus attribute value, which is either a plain number or a
+    topology such as cpus=8,sockets=2,cores=4. Returns a tuple of
+    (vCPUs, sockets, cores, threads). If no topology is given, the last three
+    are None. Otherwise, missing values default as they do in bhyve. Returns
+    None if the value cannot be parsed, in which case bhyve will report the
+    problem."""
+    o = expandopts(spec)
+    try:
+        cpus = int(o.pop("cpus")) if "cpus" in o else None
+        for k, v in o.items():
+            if v == "":
+                cpus = int(k)
+        cores = int(o.get("cores", 1))
+        threads = int(o.get("threads", 1))
+        sockets = int(o.get("sockets", 1 if cpus is None else cpus))
+    except ValueError:
+        return None
+    if not any(k in o for k in ("sockets", "cores", "threads")):
+        return (1 if cpus is None else cpus, None, None, None)
+    if cpus is None:
+        cpus = sockets * cores * threads
+    return (cpus, sockets, cores, threads)
+
+
 def collapseopts(opts):
     """The reverse of expandopts. Convert a dictionary back into an option
     string."""
